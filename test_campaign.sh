@@ -17,9 +17,16 @@
 # Va lanciato dalla ROOT del progetto.
 #
 # Uso:
-#   ./test_campaign.sh FILE_SEED
+#   ./test_campaign.sh FILE_SEED [CUTOFF]
 #
 #   FILE_SEED   lo stesso file dei seed che si usera' per la campagna vera.
+#   CUTOFF      facoltativo: il cutoff della campagna da provare (0.2, 0.1, 0.4).
+#               Default: 0.2
+#
+# Esempi:
+#   ./test_campaign.sh seeds_campaign.txt          prova per run_campaign.sh (cutoff 0.2)
+#   ./test_campaign.sh seeds_campaign.txt 0.1      prova per run_campaign_cutoff_0.1.sh
+#   ./test_campaign.sh seeds_campaign.txt 0.4      prova per run_campaign_cutoff_0.4.sh
 # =====================================================================================
 
 if [ -z "${BASH_VERSION:-}" ]; then
@@ -30,12 +37,13 @@ set -uo pipefail
 
 if [ $# -lt 1 ] || [ -z "$1" ]; then
     echo "Errore: manca il file dei seed." >&2
-    echo "Uso: ./test_campaign.sh FILE_SEED" >&2
+    echo "Uso: ./test_campaign.sh FILE_SEED [CUTOFF]" >&2
     exit 1
 fi
 
 ROOT="$(pwd)"
 SEEDS_FILE="$1"
+CUTOFF="${2:-0.2}"
 CAMPAIGN="$ROOT/run_campaign.sh"
 
 [ -f "$CAMPAIGN" ] || { echo "Errore: run_campaign.sh non trovato: lancia dalla root del progetto." >&2; exit 1; }
@@ -73,7 +81,7 @@ echo "    cartella della prova: $TEST_DIR"
 echo
 
 run_test_campaign() {
-    CAMPAIGN_REPS=$REPS CAMPAIGN_TIMEOUT=4 CAMPAIGN_TIMELIMIT=120 \
+    CAMPAIGN_CUTOFF=$CUTOFF CAMPAIGN_REPS=$REPS CAMPAIGN_TIMEOUT=4 CAMPAIGN_TIMELIMIT=120 \
     CAMPAIGN_WORKDIR="$TEST_DIR" CAMPAIGN_FOREGROUND=1 CAMPAIGN_NO_BUILD="$1" \
         bash "$CAMPAIGN" "$SEEDS_FILE" "$TEST_DIR/instances"
 }
@@ -112,7 +120,7 @@ if [ -f "$INTL" ] && [ -f "$IT" ]; then
     fi
 
     # Controlli riga per riga su result_intl.csv
-    problems=$(awk -F',' -v reps="$REPS" -v s1="$SEED1" -v s2="$SEED2" -v slow="$SLOW_INSTANCE" '
+    problems=$(awk -F',' -v reps="$REPS" -v s1="$SEED1" -v s2="$SEED2" -v slow="$SLOW_INSTANCE" -v cutoff="$CUTOFF" '
         NR == 1 { next }
         {
             if (NF != 15) { print "riga " NR ": " NF " colonne invece di 15"; next }
@@ -123,7 +131,8 @@ if [ -f "$INTL" ] && [ -f "$IT" ]; then
             else if ($3 == 0 && $4 == 0)         c = "stoP"
             else if ($3 == 0 && $4 == 1)         c = "stoF"
             count[c]++
-            if ($5 != "0.2" || $6 != "0.2" || $7 != "0.2") print "riga " NR ": cutoff/k1/k2 diversi da 0.2"
+            if ($5 != cutoff) print "riga " NR ": cutoff " $5 " invece di " cutoff
+            if ($6 != "0.2" || $7 != "0.2") print "riga " NR ": k1/k2 diversi da 0.2"
             if ($9 != "0.5") print "riga " NR ": temperature diversa da 0.5"
             if ((c == "stoP" || c == "stoF") && $8 != s1 && $8 != s2) print "riga " NR ": seed " $8 " non tra i primi due del file"
             if ($15 !~ /^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$/) print "riga " NR ": datetime non valido (" $15 ")"
@@ -131,8 +140,8 @@ if [ -f "$INTL" ] && [ -f "$IT" ]; then
                 print "riga " NR ": status inatteso " $10
             # Valori noti: con la riduzione e il join sulla sottorete toy.txt peggiora
             if ($1 == "toy.txt" && c == "opt"  && $11 != "-10435") print "riga " NR ": toy.txt opt obj " $11 " invece di -10435"
-            if ($1 == "toy.txt" && c == "detP" && $11 != "121565") print "riga " NR ": toy.txt detP obj " $11 " invece di 121565"
-            if ($1 == "toy.txt" && c == "detF" && $11 != "-10435") print "riga " NR ": toy.txt detF obj " $11 " invece di -10435"
+            if (cutoff == "0.2" && $1 == "toy.txt" && c == "detP" && $11 != "121565") print "riga " NR ": toy.txt detP obj " $11 " invece di 121565"
+            if (cutoff == "0.2" && $1 == "toy.txt" && c == "detF" && $11 != "-10435") print "riga " NR ": toy.txt detF obj " $11 " invece di -10435"
             if ($1 == "A-n54-k7-149.sppcc" && c == "opt" && $11 != "-12492") print "riga " NR ": A-n54 opt obj " $11 " invece di -12492"
             if ($1 == slow && c == "opt" && $10 == "Killed") killed++
         }
@@ -162,7 +171,11 @@ echo
 echo "=== Esito"
 if [ "${#ERRORS[@]}" -eq 0 ]; then
     echo "PROVA SUPERATA: si puo' lanciare la campagna vera con"
-    echo "    ./run_campaign.sh $SEEDS_FILE"
+    if [ "$CUTOFF" = "0.2" ]; then
+        echo "    ./run_campaign.sh $SEEDS_FILE"
+    else
+        echo "    ./run_campaign_cutoff_$CUTOFF.sh $SEEDS_FILE"
+    fi
     rm -rf "$TEST_DIR"
     exit 0
 else

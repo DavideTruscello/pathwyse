@@ -6,9 +6,10 @@
 # Esegue in sequenza, su tutte le istanze di una cartella, i 5 casi della campagna:
 #
 #   opt    ottimo vero          riduzione archi spenta (intera rete)
-#   detP   deterministico       cutoff/k1/k2 = 0.2, is_deterministic = 1, join sulla sottorete
-#   detF   deterministico       cutoff/k1/k2 = 0.2, is_deterministic = 1, join sull'intera rete
-#   stoP   stocastico           cutoff/k1/k2 = 0.2, is_deterministic = 0, temperature = 0.5,
+#   detP   deterministico       cutoff (default 0.2), k1 = k2 = 0.2, is_deterministic = 1,
+#                               join sulla sottorete
+#   detF   deterministico       come detP, ma join sull'intera rete
+#   stoP   stocastico           cutoff (default 0.2), k1 = k2 = 0.2, is_deterministic = 0, temperature = 0.5,
 #                               join sulla sottorete, un seed diverso per ogni ripetizione
 #   stoF   stocastico           come stoP, ma join sull'intera rete
 #
@@ -42,6 +43,7 @@
 #   CARTELLA_ISTANZE  default: instances/campaign
 #
 # Opzioni avanzate (variabili d'ambiente, servono soprattutto allo script di prova):
+#   CAMPAIGN_CUTOFF      frazione di archi tenuti (beta)    (default 0.2)
 #   CAMPAIGN_REPS        ripetizioni per caso               (default 10)
 #   CAMPAIGN_TIMELIMIT   limite interno in secondi          (default 120)
 #   CAMPAIGN_TIMEOUT     limite esterno in secondi          (default 300)
@@ -78,6 +80,7 @@ ROOT="$(pwd)"
 SEEDS_FILE="$1"
 INSTANCE_DIR="${2:-instances/campaign}"
 
+CUTOFF="${CAMPAIGN_CUTOFF:-0.2}"
 REPS="${CAMPAIGN_REPS:-10}"
 TIMELIMIT="${CAMPAIGN_TIMELIMIT:-120}"
 TIMEOUT_S="${CAMPAIGN_TIMEOUT:-300}"
@@ -94,6 +97,7 @@ SETTINGS="$ROOT/pathwyse.set"
 [ -f "$SEEDS_FILE" ] || die "file dei seed non trovato: $SEEDS_FILE"
 command -v timeout > /dev/null || die "il comando 'timeout' non e' disponibile (pacchetto coreutils)."
 [[ "$REPS" =~ ^[0-9]+$ ]] && [ "$REPS" -ge 1 ] || die "CAMPAIGN_REPS non valido: $REPS"
+[[ "$CUTOFF" =~ ^(0\.[0-9]*[1-9][0-9]*|1|1\.0*)$ ]] || die "CAMPAIGN_CUTOFF non valido: $CUTOFF (serve un numero tra 0 e 1, col punto, es. 0.1)"
 [[ "$TIMELIMIT" =~ ^[0-9]+$ ]] || die "CAMPAIGN_TIMELIMIT non valido: $TIMELIMIT"
 [[ "$TIMEOUT_S" =~ ^[0-9]+$ ]] && [ "$TIMEOUT_S" -ge 1 ] || die "CAMPAIGN_TIMEOUT non valido: $TIMEOUT_S"
 
@@ -136,12 +140,19 @@ done
 
 mkdir -p "$OUTDIR"
 
-if [ "$FOREGROUND" != "1" ] && [ -z "${CAMPAIGN_CHILD:-}" ]; then
-    if [ -f "$OUTDIR/campaign.pid" ] && kill -0 "$(cat "$OUTDIR/campaign.pid")" 2> /dev/null; then
-        die "una campagna e' gia' in esecuzione (PID $(cat "$OUTDIR/campaign.pid")). Log: $LOG"
+# Una sola campagna alla volta sul progetto (due campagne insieme falserebbero i tempi)
+LOCK="$ROOT/.campaign.pid"
+if [ -z "${CAMPAIGN_CHILD:-}" ] && [ -f "$LOCK" ]; then
+    lock_pid="$(head -n 1 "$LOCK")"
+    if kill -0 "$lock_pid" 2> /dev/null; then
+        die "una campagna e' gia' in esecuzione (PID $lock_pid). Log: $(sed -n 2p "$LOCK")"
     fi
+fi
+
+if [ "$FOREGROUND" != "1" ] && [ -z "${CAMPAIGN_CHILD:-}" ]; then
     CAMPAIGN_CHILD=1 nohup bash "$0" "$@" >> "$LOG" 2>&1 < /dev/null &
     echo $! > "$OUTDIR/campaign.pid"
+    printf '%s\n%s\n' "$!" "$LOG" > "$LOCK"
     echo "Campagna avviata in background (PID $!)."
     echo "Si puo' chiudere il terminale. Per seguire l'avanzamento:"
     echo "    tail -f $LOG"
@@ -178,7 +189,6 @@ CASES=( "opt   0 1 0 0"
         "stoP  1 0 0 1"
         "stoF  1 0 1 1" )
 
-CUTOFF="0.2"
 K1="0.2"
 K2="0.2"
 TEMPERATURE="0.5"
@@ -188,7 +198,7 @@ TMP_DIR="$(mktemp -d)"
 CHILD_PID=""
 trap 'rm -rf "$TMP_DIR"' EXIT
 # Se la campagna viene fermata (kill, Ctrl+C) termina anche l'esecuzione in corso
-trap '[ -n "$CHILD_PID" ] && kill "$CHILD_PID" 2> /dev/null; log "Campagna interrotta."; rm -f "$OUTDIR/campaign.pid"; exit 1' TERM INT
+trap '[ -n "$CHILD_PID" ] && kill "$CHILD_PID" 2> /dev/null; log "Campagna interrotta."; rm -f "$OUTDIR/campaign.pid"; [ -n "${CAMPAIGN_CHILD:-}" ] && rm -f "$ROOT/.campaign.pid"; exit 1' TERM INT
 
 # Copia di pathwyse.set con i parametri forzati ($1 = destinazione, poi coppie chiave valore)
 make_settings() {
@@ -254,6 +264,7 @@ log "Inizio campagna"
 log "  istanze:      ${#INSTANCES[@]} (da $INSTANCE_DIR)"
 log "  ripetizioni:  $REPS per caso"
 log "  casi:         opt detP detF stoP stoF"
+log "  parametri:    cutoff $CUTOFF, k1 $K1, k2 $K2, temperatura $TEMPERATURE"
 log "  limiti:       interno ${TIMELIMIT} s, esterno ${TIMEOUT_S} s"
 log "  esecuzioni:   $TOTAL in totale, $DONE_BEFORE gia' fatte"
 log "  risultati:    $CSV_IT e $CSV_INTL"
@@ -307,3 +318,4 @@ end_all=$(date +%s)
 log "Campagna terminata in $(( (end_all - start_all) / 60 )) minuti."
 log "Risultati: $CSV_IT e $CSV_INTL"
 rm -f "$OUTDIR/campaign.pid"
+if [ -n "${CAMPAIGN_CHILD:-}" ]; then rm -f "$ROOT/.campaign.pid"; fi

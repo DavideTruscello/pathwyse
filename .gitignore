@@ -2,3 +2,5 @@
 build/
 bin/
 benchmark/
+risultati_cutoff_*/
+.campaign.pid

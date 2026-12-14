@@ -146,3 +146,58 @@ benchmark/campaign.log` oppure fermarla con `kill` prima di lanciarne un'altra.
 
 **Errore sui CSV con colonne diverse.** Nella cartella `benchmark/` ci sono file di una versione precedente:
 rinominarli o cancellarli.
+
+## Campagne con cutoff 0.1 e 0.4
+
+Oltre alla campagna principale (cutoff 0.2) ci sono due script per ripetere la stessa campagna con un cutoff
+diverso. Tutto il resto è identico: stesse istanze, stessi 5 casi, 10 ripetizioni, stessi seed, k1 = k2 = 0.2,
+temperatura 0.5, stessi limiti di tempo.
+
+| Script | Cutoff | Cartella dei risultati |
+|---|---|---|
+| `run_campaign.sh` | 0.2 | `benchmark/` |
+| `run_campaign_cutoff_0.1.sh` | 0.1 | `risultati_cutoff_0.1/benchmark/` |
+| `run_campaign_cutoff_0.4.sh` | 0.4 | `risultati_cutoff_0.4/benchmark/` |
+
+Ogni cartella contiene i suoi `result_it.csv`, `result_intl.csv`, `campaign.log` e `campaign_progress.txt`:
+le campagne non si mescolano e ognuna si può riprendere indipendentemente dalle altre.
+
+### Prova veloce
+
+Lo script di prova accetta il cutoff come secondo argomento:
+
+```
+./test_campaign.sh seeds_campaign.txt 0.1
+./test_campaign.sh seeds_campaign.txt 0.4
+```
+
+### Avvio
+
+**Una campagna alla volta.** Le due campagne vanno lanciate una dopo l'altra, non insieme: due campagne in
+parallelo si rallenterebbero a vicenda e i tempi non sarebbero attendibili. Se una campagna (di qualsiasi
+cutoff) è già in esecuzione, gli script si rifiutano di partire e indicano il log da seguire.
+
+```
+./run_campaign_cutoff_0.1.sh seeds_campaign.txt
+```
+
+Seguire l'avanzamento:
+
+```
+tail -f risultati_cutoff_0.1/benchmark/campaign.log
+```
+
+Quando nel log compare `Campagna terminata`, lanciare la seconda:
+
+```
+./run_campaign_cutoff_0.4.sh seeds_campaign.txt
+tail -f risultati_cutoff_0.4/benchmark/campaign.log
+```
+
+Per fermarle, riprenderle o ricominciare valgono le stesse istruzioni della campagna principale, usando la
+cartella dei risultati corrispondente (per esempio `kill $(cat risultati_cutoff_0.1/benchmark/campaign.pid)`).
+
+### Al termine
+
+Recuperare le due cartelle `risultati_cutoff_0.1/` e `risultati_cutoff_0.4/`. Nei CSV la colonna `cutoff`
+riporta il valore usato in ogni esecuzione.
